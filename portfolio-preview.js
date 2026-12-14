@@ -11,6 +11,9 @@
             (one tab = no tab switcher shown) (CMS: tabs)
     page    optional: which tab opens first (tab label or file name)
     height  optional, e.g. 900 or 90vh (default: full screen height)
+    passhash optional SHA-256 hex of a password (CMS: passwordHash). When set,
+            a "Guest Area" password screen shows until the right password is
+            entered; unlocking is remembered for the browser session.
 */
 (function () {
   const ICONS = {
@@ -23,6 +26,14 @@
   const WIDTHS = { desktop: "100%", tablet: "820px", mobile: "390px" };
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  async function sha256(text) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+  const unlockKey = h => "bm-portfolio-unlocked:" + h;
+  function isUnlocked(h) { try { return sessionStorage.getItem(unlockKey(h)) === "1"; } catch (e) { return false; } }
+  function remember(h) { try { sessionStorage.setItem(unlockKey(h), "1"); } catch (e) {} }
+
   function parseTabs(raw) {
     const tabs = String(raw || "").split("|").map(s => s.trim()).filter(Boolean).map(s => {
       const i = s.indexOf("=");
@@ -32,13 +43,14 @@
   }
 
   class PortfolioPreview extends HTMLElement {
-    static get observedAttributes() { return ["src", "client", "tabs", "page", "height"]; }
+    static get observedAttributes() { return ["src", "client", "tabs", "page", "height", "passhash"]; }
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
       this.device = "desktop";
       this.tab = 0;
       this.pagePicked = false;
+      this.unlockedNow = false;
     }
     connectedCallback() { this.render(); }
     attributeChangedCallback(name) {
@@ -48,6 +60,8 @@
 
     get base() { const b = this.getAttribute("src") || ""; return !b || b.endsWith("/") ? b : b + "/"; }
     get tabs() { return parseTabs(this.getAttribute("tabs")); }
+    get passhash() { return (this.getAttribute("passhash") || "").trim().toLowerCase(); }
+    get locked() { const h = this.passhash; return !!h && !this.unlockedNow && !isUnlocked(h); }
     url() {
       const t = this.tabs[this.tab] || this.tabs[0];
       return /^https?:\/\//.test(t.file) ? t.file : this.base + t.file;
@@ -56,6 +70,7 @@
     render() {
       const h = this.getAttribute("height");
       if (h) this.style.setProperty("--lp-h", /^\d+$/.test(h) ? h + "px" : h); else this.style.removeProperty("--lp-h");
+      if (this.locked) { this.renderLock(); return; }
       const tabs = this.tabs;
       if (!this.pagePicked) {
         const p = (this.getAttribute("page") || "").toLowerCase();
@@ -119,6 +134,39 @@
       sr.querySelector("[data-reload]").onclick = () => { const f = sr.querySelector("iframe"); if (f) f.src = this.url(); };
     }
   }
+  PortfolioPreview.prototype.renderLock = function () {
+    this.shadowRoot.innerHTML = `
+<style>
+  :host{display:block;width:100%;height:var(--lp-h,100vh);height:var(--lp-h,100svh);min-height:640px;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#121a1f}
+  *{box-sizing:border-box}
+  .lock{width:100%;height:100%;display:grid;place-items:center;background:#fff}
+  form{display:flex;flex-direction:column;align-items:center;gap:0;width:min(320px,86vw)}
+  h1{font:700 40px/1.1 "Helvetica Neue",Helvetica,Arial,sans-serif;margin:0 0 14px;letter-spacing:-.01em}
+  p{margin:0 0 34px;font-size:13px;color:#121a1f}
+  input{width:100%;border:0;border-bottom:1px solid #121a1f;padding:8px 2px;font:inherit;font-size:14px;outline:0;background:transparent}
+  input::placeholder{color:#9aa3a8}
+  .err{min-height:18px;margin:8px 0 14px;font-size:12px;color:#d1222f;align-self:flex-start}
+  button{width:100%;height:44px;border:0;background:#3c4ed6;color:#fff;font:inherit;font-size:14px;cursor:pointer}
+  button:hover{background:#2f3fb8}
+</style>
+<div class="lock"><form autocomplete="off">
+  <h1>Guest Area</h1>
+  <p>Please enter the password below.</p>
+  <input type="password" placeholder="Password" aria-label="Password" required>
+  <div class="err" role="alert"></div>
+  <button type="submit">Go</button>
+</form></div>`;
+    const form = this.shadowRoot.querySelector("form");
+    const input = form.querySelector("input");
+    const err = form.querySelector(".err");
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const ok = (await sha256(input.value)) === this.passhash;
+      if (ok) { remember(this.passhash); this.unlockedNow = true; this.render(); }
+      else { err.textContent = "Wrong password. Please try again."; input.select(); }
+    };
+  };
+
   if (!customElements.get("bm-portfolio-preview")) customElements.define("bm-portfolio-preview", PortfolioPreview);
   // Also answer to the older/default tag names, so the Wix Tag Name field never matters
   ["wix-default-custom-element", "lakeside-preview", "cowboy-jack-preview"].forEach(tag => {
