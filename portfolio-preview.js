@@ -1,6 +1,6 @@
 /*
   Because Marketing — shared portfolio preview custom element for Wix
-  Tag name:   bm-portfolio-preview (or leave Wix's default tag)
+  Tag name:   bm-portfolio-preview (also works as lakeside-preview, cowboy-jack-preview or Wix's default tag)
   Server URL: https://becausemarketing2025.github.io/lakeside-floors/portfolio-preview.js
 
   One element for every portfolio page. The dynamic page's Velo code sets
@@ -120,5 +120,8 @@
     }
   }
   if (!customElements.get("bm-portfolio-preview")) customElements.define("bm-portfolio-preview", PortfolioPreview);
-  if (!customElements.get("wix-default-custom-element")) customElements.define("wix-default-custom-element", class extends PortfolioPreview {});
+  // Also answer to the older/default tag names, so the Wix Tag Name field never matters
+  ["wix-default-custom-element", "lakeside-preview", "cowboy-jack-preview"].forEach(tag => {
+    if (!customElements.get(tag)) customElements.define(tag, class extends PortfolioPreview {});
+  });
 })();
